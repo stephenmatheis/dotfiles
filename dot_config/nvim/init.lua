@@ -121,10 +121,11 @@ require('statuscol').setup {
 }
 
 -- The hax0r colorscheme, or nvim's own while `hax0r off` has turned hax0r off, which it marks with
--- ~/.local/state/hax0r/off
+-- ~/.local/state/hax0r/off, or `hax0r nvim off` has turned it off for nvim, which leaves
+-- ~/.local/state/hax0r/plain/nvim
 local function hax0r_off()
-    local state = vim.env.XDG_STATE_HOME or vim.fs.normalize('~/.local/state')
-    return vim.uv.fs_stat(state .. '/hax0r/off') ~= nil
+    local state = (vim.env.XDG_STATE_HOME or vim.fs.normalize('~/.local/state')) .. '/hax0r'
+    return vim.uv.fs_stat(state .. '/off') ~= nil or vim.uv.fs_stat(state .. '/plain/nvim') ~= nil
 end
 if not hax0r_off() then
     vim.cmd.colorscheme('hax0r')

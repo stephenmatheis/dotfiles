@@ -27,6 +27,8 @@ raycast_state=$state/raycast
 delta_state=$state/delta.gitconfig
 rex_state=$state/rex
 off_state=$state/off
+# One empty file per app that `hax0r <app> off` keeps on its own colors here
+plain_dir=$state/plain
 wallpaper_store="$HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
 # Rex puts its rex command on PATH only in its own terminals, so elsewhere, like Ghostty, use the
 # copy it keeps with its server
@@ -120,6 +122,113 @@ claude_theme() {
     fi
 }
 
+# The apps every switch reaches, in the order help and status show them. Each is on until
+# `hax0r <app> off`, for this machine only, keeps it on its own colors: a file in $plain_dir says so
+apps=(ghostty tmux nvim fzf lazygit claude)
+typeset -A app_about=(
+    ghostty "Ghostty's colors"
+    tmux    "tmux's status line and borders"
+    nvim    "nvim's colorscheme"
+    fzf     "fzf's colors, from its next start"
+    lazygit "lazygit's colors"
+    claude  "Claude Code's theme"
+)
+
+app_follows() {
+    [[ ! -f $plain_dir/$1 ]]
+}
+
+# Puts one app on a theme
+app_theme() {
+    local name=$2
+    case $1 in
+        # Ghostty: config.ghostty includes this file, and SIGUSR2 makes Ghostty reload its config.
+        # -a: macOS's pkill skips its own ancestors otherwise, and run in Ghostty, that's Ghostty.
+        # The signal has to come first, or pkill reads -USR2 as -U SR2
+        ghostty)
+            print -r -- "theme = hax0r-$name" > $state/ghostty
+            pkill -USR2 -a -x ghostty
+            ;;
+        # tmux: tmux.conf sources this file at startup; a running server gets the colors now
+        tmux)
+            local tmux_theme=$config/tmux/themes/hax0r-$name.conf
+            print -r -- "source-file $tmux_theme" > $state/tmux.conf
+            tmux source-file $tmux_theme 2>/dev/null
+            ;;
+        # nvim: init.lua reloads the colorscheme on SIGUSR1, and colors/hax0r.lua reads $state/theme
+        # (-a, like Ghostty's, for when this runs in nvim's terminal)
+        nvim) pkill -USR1 -a -x nvim ;;
+        # fzf: reads this file each time it starts, through FZF_DEFAULT_OPTS_FILE in ~/.zshenv
+        fzf) cp $config/hax0r/fzf/$name $state/fzf ;;
+        # lazygit: reads this file through LG_CONFIG_FILE in ~/.zshenv, and again when a running one
+        # gets focus back
+        lazygit) cp $config/hax0r/lazygit/$name.yml $state/lazygit.yml ;;
+        # Claude Code: a running session reads its theme setting only at startup, but reloads
+        # ~/.claude/themes when a file there changes. So the setting stays custom:hax0r and the
+        # chosen theme is copied over hax0r.json
+        claude)
+            mkdir -p $claude_dir/themes
+            cp $config/hax0r/claude-code/$name.json $claude_dir/themes/hax0r.json
+            claude_theme custom:hax0r
+            ;;
+    esac
+}
+
+# Puts one app back on its own colors
+app_plain() {
+    case $1 in
+        # Ghostty: an empty theme setting puts back Ghostty's own colors, over config.ghostty's Gr33N
+        ghostty)
+            print -r -- 'theme =' > $state/ghostty
+            pkill -USR2 -a -x ghostty
+            ;;
+        # tmux: its own colors, for a running server and new ones alike. tmux.conf's formats use the
+        # @hax0r_* colors, so those become default rather than going away
+        tmux)
+            print -rl -- '# hax0r is off here: tmux uses its own colors' \
+                'set -g @hax0r_fg default' 'set -g @hax0r_dim default' \
+                'set -g @hax0r_bright default' 'set -g @hax0r_white default' \
+                'set -gu status-style' 'set -gu pane-border-style' 'set -gu pane-active-border-style' \
+                > $state/tmux.conf
+            tmux source-file $state/tmux.conf 2>/dev/null
+            ;;
+        # nvim: init.lua uses nvim's own colorscheme while $off_state or $plain_dir/nvim is there
+        nvim) pkill -USR1 -a -x nvim ;;
+        # fzf and lazygit refuse to start if their file is missing, so they get files without colors
+        fzf) print -r -- '# hax0r is off here: fzf uses its own colors' > $state/fzf ;;
+        lazygit) print -r -- '# hax0r is off here: lazygit uses its own colors' > $state/lazygit.yml ;;
+        # Claude Code: without a theme setting, new sessions use Claude Code's default
+        claude) claude_theme '' ;;
+    esac
+}
+
+# `hax0r <app> [on | off]`. While hax0r is off, every app is on its own colors anyway, so on and
+# off only decide whether the app comes back with `hax0r on`
+app_cmd() {
+    local app=$1
+    case $2 in
+        '') app_follows $app && print on || print off ;;
+        on)
+            rm -f $plain_dir/$app
+            if [[ -f $off_state ]]; then
+                print -r -- "hax0r: $app comes back with hax0r on"
+            else
+                app_theme $app $(current)
+            fi
+            ;;
+        off)
+            mkdir -p $plain_dir
+            : > $plain_dir/$app
+            if [[ -f $off_state ]]; then
+                print -r -- "hax0r: $app stays on its own colors after hax0r on"
+            else
+                app_plain $app
+            fi
+            ;;
+        *) bad_arg $app $2 ;;
+    esac
+}
+
 switch() {
     local name=$1 title
     title=$(awk -F'\t' -v name=$name '$1 == name { print $2 }' $themes)
@@ -139,34 +248,15 @@ switch() {
         restore=(${(f)"$(<$off_state)"})
         restore=(${restore:#})
         rm -f $off_state
-    else
+    elif app_follows ghostty; then
         fade_hold $(current) $name && faded=1
     fi
 
     mkdir -p $state
     print -r -- $name > $state/theme
 
-    # Ghostty: config.ghostty includes this file, and SIGUSR2 makes Ghostty reload its config.
-    # -a: macOS's pkill skips its own ancestors otherwise, and run in Ghostty, that's Ghostty.
-    # The signal has to come first, or pkill reads -USR2 as -U SR2
-    print -r -- "theme = hax0r-$name" > $state/ghostty
-    pkill -USR2 -a -x ghostty
-
-    # tmux: tmux.conf sources this file at startup; a running server gets the colors now
-    local tmux_theme=$config/tmux/themes/hax0r-$name.conf
-    print -r -- "source-file $tmux_theme" > $state/tmux.conf
-    tmux source-file $tmux_theme 2>/dev/null
-
-    # nvim: init.lua reloads the colorscheme on SIGUSR1, and colors/hax0r.lua reads $state/theme
-    # (-a, like Ghostty's, for when this runs in nvim's terminal)
-    pkill -USR1 -a -x nvim
-
-    # fzf: reads this file each time it starts, through FZF_DEFAULT_OPTS_FILE in ~/.zshenv
-    cp $config/hax0r/fzf/$name $state/fzf
-
-    # lazygit: reads this file through LG_CONFIG_FILE in ~/.zshenv, and again when a running one
-    # gets focus back
-    cp $config/hax0r/lazygit/$name.yml $state/lazygit.yml
+    local app
+    for app in $apps; do app_follows $app && app_theme $app $name; done
 
     vscode_apply $name
     xcode_apply $name
@@ -174,13 +264,6 @@ switch() {
     rex_apply $name
     [[ -f $delta_state ]] && cp $config/hax0r/delta/$name.gitconfig $delta_state
     [[ -f $raycast_state ]] && print -r -- "hax0r: to update Raycast, use Switch Theme and pick hax0r $name"
-
-    # Claude Code: a running session reads its theme setting only at startup, but reloads
-    # ~/.claude/themes when a file there changes. So the setting stays custom:hax0r and the
-    # chosen theme is copied over hax0r.json
-    mkdir -p $claude_dir/themes
-    cp $config/hax0r/claude-code/$name.json $claude_dir/themes/hax0r.json
-    claude_theme custom:hax0r
 
     macos_apply $name &
     (( faded )) && fade_run
@@ -210,28 +293,7 @@ all_off() {
     # Each setting's own off, quietly, since what's left to do by hand is listed at the end
     for name in $was_on; do run_setting $name off > /dev/null; done
 
-    # Ghostty: an empty theme setting puts back Ghostty's own colors, over config.ghostty's Gr33N
-    print -r -- 'theme =' > $state/ghostty
-    pkill -USR2 -a -x ghostty
-
-    # tmux: its own colors, for a running server and new ones alike. tmux.conf's formats use the
-    # @hax0r_* colors, so those become default rather than going away
-    print -rl -- '# hax0r is off: tmux uses its own colors' \
-        'set -g @hax0r_fg default' 'set -g @hax0r_dim default' \
-        'set -g @hax0r_bright default' 'set -g @hax0r_white default' \
-        'set -gu status-style' 'set -gu pane-border-style' 'set -gu pane-active-border-style' \
-        > $state/tmux.conf
-    tmux source-file $state/tmux.conf 2>/dev/null
-
-    # nvim: init.lua uses nvim's own colorscheme while $off_state is there
-    pkill -USR1 -a -x nvim
-
-    # fzf and lazygit refuse to start if their file is missing, so they get files without colors
-    print -r -- '# hax0r is off: fzf uses its own colors' > $state/fzf
-    print -r -- '# hax0r is off: lazygit uses its own colors' > $state/lazygit.yml
-
-    # Claude Code: without a theme setting, new sessions use Claude Code's default
-    claude_theme ''
+    for name in $apps; do app_plain $name; done
 
     (( ${was_on[(Ie)chrome]} )) && todo+=("Chrome: open chrome://settings/appearance and click Reset to default next to Theme")
     (( ${was_on[(Ie)raycast]} )) && todo+=("Raycast: use Switch Theme and pick one of Raycast's own")
@@ -728,7 +790,7 @@ clear_screen() {
         return
     fi
     local color
-    [[ -f $off_state ]] || color=$(awk -F'\t' -v name=$(current) '$1 == name { print $4 }' $themes)
+    [[ -f $off_state ]] || ! app_follows ghostty || color=$(awk -F'\t' -v name=$(current) '$1 == name { print $4 }' $themes)
     neoclear ${color:+--color=$color} "$@"
 }
 
@@ -832,8 +894,15 @@ show_status() {
         print -r -- "hax0r on brings back $title ($cur), and so does a switch to any theme."
     else
         print -r -- "Theme: $title ($cur)"
-        print -r -- "Every switch reaches Ghostty, tmux, nvim, fzf, lazygit and Claude Code."
     fi
+    print; print -r -- "Apps on ${HOST%%.*}, which every switch reaches unless turned off:"
+    for name in $apps; do
+        if app_follows $name; then
+            printf '  %-8s %s%-3s%s  %s\n' $name "$on" on "$reset" "$app_about[$name]"
+        else
+            printf '  %-8s %s%-3s%s  %s\n' $name "$off" off "$reset" "$app_about[$name] (on its own colors)"
+        fi
+    done
     print; print -r -- "Settings on ${HOST%%.*}:"
     for name in $settings; do
         if is_on $name; then
@@ -845,9 +914,9 @@ show_status() {
         fi
     done
     if [[ -f $off_state ]]; then
-        print; print -r -- "hax0r <setting> off keeps one from coming back. hax0r help off says more."
+        print; print -r -- "hax0r <app or setting> off keeps one from coming back. hax0r help off says more."
     else
-        print; print -r -- "Change one with hax0r <setting> on or off. hax0r help <setting> says more."
+        print; print -r -- "Change one with hax0r <app or setting> on or off. hax0r help <name> says more."
     fi
 }
 
@@ -871,6 +940,10 @@ Themes"
     help_row 'hax0r preview' 'show every theme side by side'
     help_row 'hax0r build' "rebuild each app's theme files from palettes.lua"
     help_row 'hax0r clear [<options>]' "clear the terminal in the current theme's color"
+    print; print -r -- "Apps, on until turned off, for this machine only (hax0r status shows them)"
+    for name in $apps; do
+        help_row "hax0r $name [on | off]" "switches change $app_about[$name]"
+    done
     print; print -r -- "Settings, off until turned on, for this machine only"
     help_row 'hax0r status' 'show them all, and whether each is on'
     for name in $settings; do
@@ -878,7 +951,7 @@ Themes"
     done
     help_row 'hax0r rex apply' 'switch Rex to the current theme, after a switch while it was closed'
     help_row 'hax0r raycast install [<theme>]' 'install the themes in Raycast, all or one'
-    print -r -- "With no argument, each setting prints on or off."
+    print -r -- "With no argument, each app and setting prints on or off."
     print; print -r -- "Help"
     help_row 'hax0r help <command>' 'more about one command, as does hax0r <command> --help'
     help_row 'man hax0r' 'the manual'
@@ -893,9 +966,10 @@ help_topic() {
             cat <<EOF
 Usage: hax0r <theme>
 
-Switches Ghostty, tmux, nvim, fzf, lazygit and Claude Code to <theme>, along with each setting
-that's on here (see hax0r status). Run in Ghostty outside tmux, the terminal fades to the
-new colors over about a quarter of a second. hax0r with no argument lists the themes.
+Switches Ghostty, tmux, nvim, fzf, lazygit and Claude Code to <theme>, leaving out any of them
+turned off here, along with each setting that's on here (see hax0r status). Run in Ghostty
+outside tmux, the terminal fades to the new colors over about a quarter of a second. hax0r with
+no argument lists the themes.
 
 Most apps change at once. fzf changes the next time it starts, lazygit when its terminal gets
 focus back, Xcode within a few seconds, Chrome after a restart, and Raycast through its own
@@ -911,7 +985,8 @@ off each setting that's on here, the way hax0r <setting> off does. Claude Code s
 already open keep the hax0r colors until they restart. Chrome, Raycast, Xcode and sometimes Rex
 need a step by hand, which off lists.
 
-on brings back the theme and the settings that were on, and so does a switch to any theme.
+on brings back the theme, for the apps that are on here, and the settings that were on, and so
+does a switch to any theme.
 While hax0r is off, hax0r <setting> on changes nothing, and hax0r <setting> off keeps that
 setting from coming back. Saved in $st/off.
 EOF
@@ -956,6 +1031,21 @@ Usage: hax0r help [<command>]
 
 Lists the commands, or explains one. hax0r <command> --help does the same, and man hax0r has
 the full manual.
+EOF
+            ;;
+        ghostty | tmux | nvim | fzf | lazygit | claude)
+            cat <<EOF
+Usage: hax0r $1 [on | off]
+
+Every switch changes $app_about[$1], unless this is off here. On until
+turned off, for this machine only.
+
+With no argument, prints on or off. on follows the themes again, starting with the current one.
+off goes back to its own colors and stays there through switches, by leaving a file in
+$st/plain.
+
+While hax0r is off, every app is on its own colors anyway, so on and off only decide whether
+it comes back with hax0r on.
 EOF
             ;;
         macos)
@@ -1129,6 +1219,7 @@ case $1 in
         fi
         ;;
     chrome | delta | macos | raycast | rex | shader | vscode | xcode) setting "$@" ;;
+    ghostty | tmux | nvim | fzf | lazygit | claude) app_cmd "$@" ;;
     clear) shift; clear_screen "$@" ;;
     off) all_off ;;
     on)

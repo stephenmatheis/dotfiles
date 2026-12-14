@@ -1,5 +1,5 @@
 .\" The manual for ~/.local/bin/hax0r. Change it with the help text in that script.
-.Dd November 6, 2026
+.Dd December 14, 2026
 .Dt HAX0R 1
 .Os
 .Sh NAME
@@ -15,6 +15,9 @@
 .Nm
 .Cm clear
 .Op Ar option ...
+.Nm
+.Brq Cm ghostty | tmux | nvim | fzf | lazygit | claude
+.Op Cm on | off
 .Nm
 .Brq Cm macos | shader | rex | vscode | xcode | chrome | delta | raycast
 .Op Cm on | off
@@ -35,6 +38,8 @@ Each machine can also opt into more: VS Code, macOS's Light/Dark and wallpaper, 
 Chrome, delta, Raycast and Ghostty's CRT shader.
 See
 .Sx SETTINGS .
+Any of the first six can be left out on a machine: see
+.Sx APPS .
 .Pp
 .Nm Cm off
 puts every app back on its own colors for a while, and
@@ -53,7 +58,7 @@ lists the themes and marks the current one.
 .It Nm Ar theme
 Switches every app to
 .Ar theme ,
-along with each setting that's on here.
+leaving out any app turned off here, along with each setting that's on here.
 Run in Ghostty outside tmux, the terminal fades to the new colors over about a quarter of a
 second.
 Most apps change at once.
@@ -71,7 +76,7 @@ lists.
 .It Nm Cm on
 After
 .Cm off ,
-brings back the theme and the settings that were on.
+brings back the theme, for the apps that are on here, and the settings that were on.
 A switch to any theme does too.
 .It Nm Cm preview
 Shows every theme side by side in the terminal, drawn by nvim from
@@ -94,12 +99,37 @@ it.
 Without neoclear, it's a plain
 .Xr clear 1 .
 .It Nm Cm status
-Shows the current theme and each setting: whether it's on here, what it does, and what would
+Shows the current theme, each app and whether it's on here, and each setting: whether it's on here, what it does, and what would
 stop it from turning on.
 .It Nm Cm help Op Ar command
 Lists the commands, or explains one.
 .Nm Ar command Fl \-help
 does the same.
+.El
+.Sh APPS
+Ghostty, tmux, nvim, fzf, lazygit and Claude Code follow every switch until turned off, and are
+on or off for this machine only.
+.Bl -tag -width Ds
+.It Nm Bro Cm ghostty | tmux | nvim | fzf | lazygit | claude Brc Op Cm on | off
+With no argument, prints
+.Cm on
+or
+.Cm off .
+.Cm off
+puts the app back on its own colors and keeps it there through switches, by leaving a file in
+.Pa ~/.local/state/hax0r/plain .
+.Cm on
+deletes the file and puts the app on the current theme.
+.Ic claude
+is Claude Code: after off, its sessions that are already open keep the hax0r colors until they restart.
+While
+.Nm Cm off
+is in effect, every app is on its own colors anyway, so
+.Cm on
+and
+.Cm off
+only decide whether the app comes back with
+.Nm Cm on .
 .El
 .Sh SETTINGS
 Each setting is off until turned on, and on or off for this machine only.
@@ -280,6 +310,8 @@ There while
 is in effect, listing the settings
 .Nm Cm on
 brings back.
+.It Pa ~/.local/state/hax0r/plain/
+One empty file for each app turned off here.
 .It Pa ~/.local/state/hax0r/
 Also the files Ghostty, tmux, fzf and lazygit read for the current theme, and each setting's
 file or folder.
@@ -300,6 +332,9 @@ Put every app back on its own colors for a while, then bring hax0r back:
 .Pp
 See which settings are on here:
 .Dl hax0r status
+.Pp
+Keep Claude Code on its own colors through every switch:
+.Dl hax0r claude off
 .Pp
 Turn on Ghostty's CRT shader:
 .Dl hax0r shader on
