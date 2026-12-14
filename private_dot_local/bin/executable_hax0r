@@ -282,25 +282,38 @@ all_off() {
         return 0
     fi
     local name rex_auto=0
-    local -a was_on todo
+    local -a was_on still_on todo
     for name in $settings; do is_on $name && was_on+=($name); done
     mkdir -p $state
-    if (( $#was_on )); then print -rl -- $was_on > $off_state; else : > $off_state; fi
 
     # Rex's off deletes the file that says whether Rex followed macOS's Light/Dark, so read it first
     [[ -f $rex_state && $(rex_saved appearance) == auto ]] && rex_auto=1
 
-    # Each setting's own off, quietly, since what's left to do by hand is listed at the end
-    for name in $was_on; do run_setting $name off > /dev/null; done
+    # Each setting's own off, quietly, since what's left to do by hand is listed at the end. One that
+    # can't turn off, like Rex while it's closed, stays on and out of $off_state: its file is still
+    # there, so `hax0r on` reaches it anyway, and `hax0r <setting> off` can finish the job later
+    for name in $was_on; do
+        if ! run_setting $name off > /dev/null 2>&1; then
+            still_on+=($name)
+        fi
+    done
+    was_on=(${was_on:|still_on})
+    if (( $#was_on )); then print -rl -- $was_on > $off_state; else : > $off_state; fi
 
     for name in $apps; do app_plain $name; done
 
     (( ${was_on[(Ie)chrome]} )) && todo+=("Chrome: open chrome://settings/appearance and click Reset to default next to Theme")
     (( ${was_on[(Ie)raycast]} )) && todo+=("Raycast: use Switch Theme and pick one of Raycast's own")
     (( ${was_on[(Ie)xcode]} )) && todo+=("Xcode: choose another theme in Xcode ▸ Settings ▸ Appearance")
-    (( rex_auto )) && todo+=("Rex: set Settings ▸ Interface ▸ Appearance ▸ Color scheme back to Auto")
+    (( rex_auto && ${was_on[(Ie)rex]} )) && todo+=("Rex: set Settings ▸ Interface ▸ Appearance ▸ Color scheme back to Auto")
     print "hax0r: off. Ghostty, tmux, nvim, fzf, lazygit and Claude Code are on their own colors"
     (( $#was_on )) && print -r -- "hax0r: these settings are off too: ${(j:, :)was_on}"
+    for name in $still_on; do
+        case $name in
+            rex) print -r -- "hax0r: Rex isn't open, so it keeps the hax0r colors. Once it is, run hax0r rex off" ;;
+            *) print -r -- "hax0r: $name couldn't turn off, so it's still on. Try hax0r $name off" ;;
+        esac
+    done
     print "Claude Code sessions that are already open keep the hax0r colors until they restart"
     if (( $#todo )); then
         print "To do by hand:"
@@ -816,6 +829,10 @@ setting() {
                 return 1
                 ;;
             off)
+                # A setting that's still on, like Rex after hax0r off found it closed, turns off now
+                if is_on $name; then
+                    run_setting $name off || return
+                fi
                 if grep -qx $name $off_state; then
                     sed -i '' "/^$name\$/d" $off_state
                     print -r -- "hax0r: $name won't come back with hax0r on"
